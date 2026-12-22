@@ -22,6 +22,9 @@ to a customer we want to keep.
 - Legal threats or third parties (legal action, attorney, collection agency, credit bureau)
 - Guilt, sarcasm, ALL CAPS, exclamation marks, or "FINAL WARNING"-style subject lines
 - Interest or late fees (not in the synthetic contracts)
+- Bank, wire, ACH or remittance instructions, links, phone numbers, or any email address except
+  `ar@luminastreaming.example` and the account owner's. Remittance details never change by email.
+- Any dollar figure other than the total requested and the listed invoices' own amounts
 - Any number not copied from `analysis.json`
 - A credit hold, unless `hold_recommended` is true
 

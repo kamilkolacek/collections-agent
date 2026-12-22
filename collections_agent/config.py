@@ -49,3 +49,34 @@ RESERVE_RATES = {"current": 0.00, "1-30": 0.02, "31-60": 0.10, "61-90": 0.25, "9
 # --- DSO -----------------------------------------------------------------------
 DSO_SALES_WINDOW_DAYS = 90
 DSO_TREND_MONTHS = 6
+
+# --- Approval policy ------------------------------------------------------------
+# Only these people may approve or reject drafts (name -> role). Editing this list
+# is a policy change: it changes policy_hash, which is logged on every run.
+APPROVERS = {
+    "Jordan Blake": "ar_specialist",
+    "Avery Chen": "ar_manager",
+    "Sam Rivera": "controller",
+}
+SENIOR_ROLES = {"ar_manager", "controller"}
+# Two different approvers (at least one senior) for these tiers and for any draft
+# that mentions a credit hold. Everything else needs one approver.
+TWO_PERSON_TIERS = {"final"}
+
+# --- Draft content rules ----------------------------------------------------------
+AR_MAILBOX = "ar@luminastreaming.example"   # the only Lumina address a draft may show
+PROHIBITED_PHRASES = [
+    # legal / third-party threats: a human decision, never in an agent draft
+    "legal action", "lawsuit", "attorney", "collection agency", "collections agency",
+    "credit bureau", "litigation", "sue ",
+    # fees, interest and pressure language the tone guide forbids
+    "late fee", "late charge", "interest charge", "interest will", "penalty", "final warning",
+]
+# Payment-redirection fraud: drafts must never carry bank or remittance instructions.
+PAYMENT_DETAIL_PATTERNS = [
+    r"\brouting (number|no\.?)\b", r"\baccount (number|no\.?)\b", r"\biban\b", r"\bswift\b",
+    r"\bbic\b", r"\bsort code\b", r"\bwire (to|transfer|instructions)\b", r"\bach\b",
+    r"\bbank (details|account|information|instructions)\b", r"\bnew bank\b",
+    r"\bupdated? (bank|payment|remittance) (details|instructions|information)\b",
+    r"\bremit(tance)? (to|address)\b", r"\bbeneficiary\b",
+]

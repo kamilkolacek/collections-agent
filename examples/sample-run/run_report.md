@@ -1,6 +1,6 @@
 # Collections run report: October 31, 2026
 
-Run `2026-10-31_122013` · prepared by the collections agent · **all 13 drafts await human approval. Nothing has been sent.**
+Run `2026-10-31_085836` · prepared by the collections agent · **all 13 drafts await human approval. Nothing has been sent.**
 
 ## 1. Executive summary
 
@@ -89,7 +89,9 @@ These are recommendations. The agent has not placed, and cannot place, any hold.
 
 ## 7. Review queue and controls
 
-- Drafts written: **13** · passed validation: **13** · failed: **0** (`python -m collections_agent validate`)
+- Drafts written: **13** · passed all 12 controls: **13** · failed: **0** (`python3 -m collections_agent validate`)
 - Dispute-only customers with no draft, as required: Summit Airlines Inflight, Ironwood Gyms
-- Audit log: hash chain intact (`python -m collections_agent verify-log`)
-- To approve, a person in a terminal runs: `python -m collections_agent approve <ID> --by "Your Name"`. The approved copy lands in `approved/` for sending from your own mail client.
+- Approvals needed: **10** drafts need one approver · **3** need two (final notices with a hold recommendation: Horizon, Polaris, Orchid), at least one an AR manager or controller
+- Policy fingerprint: `19f988f6ef0c0d05`
+- Audit log: hash chain intact. Head hash `0064a2333ecd4c84928fe0fb6ef4d8fa6b51f3bb87a915df15324be86274a6e7`. Record it outside the repo so the log can be checked later.
+- To approve, a person listed in `config.APPROVERS` runs `python3 -m collections_agent approve <ID> --by "<approver>"` in their own terminal, then `verify-approved` before sending from their own mail client.

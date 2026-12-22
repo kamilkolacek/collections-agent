@@ -2,7 +2,7 @@
 description: Dispute-handling recommendations — disputed invoices are never dunned
 ---
 
-1. If no run exists, run `python -m collections_agent analyze`.
+1. If no run exists, run `python3 -m collections_agent analyze`.
 2. From `analysis.json` → `dispute_queue`, list each open dispute: customer, invoice, reason,
    disputed amount vs invoice open amount, days past due, dispute owner, date opened.
 3. For each, recommend the next step for the **dispute owner** (not AR dunning). For example:

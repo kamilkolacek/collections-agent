@@ -2,7 +2,7 @@
 description: Ranked collections worklist with a rationale and next step for each account
 ---
 
-1. If `output/runs/LATEST` does not exist, run `python -m collections_agent analyze` first.
+1. If `output/runs/LATEST` does not exist, run `python3 -m collections_agent analyze` first.
 2. Read `analysis.json` for the latest run.
 3. Present the worklist in Python's rank order as a table: rank, customer, segment, tier,
    past due (undisputed), oldest days past due, risk band, trend.

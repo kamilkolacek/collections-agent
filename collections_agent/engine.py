@@ -9,14 +9,26 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from . import calc, config as C
-from .data import Dataset
+from .data import DataError, Dataset
 
 
 def _policy_snapshot() -> dict:
-    return {k: getattr(C, k) for k in dir(C) if k.isupper()}
+    snap = {k: getattr(C, k) for k in dir(C) if k.isupper()}
+    return {k: sorted(v) if isinstance(v, set) else v for k, v in snap.items()}
+
+
+def policy_hash() -> str:
+    """Fingerprint of config.py. Logged on every run, so any change to tiers,
+    weights, approvers or thresholds is visible in the audit trail."""
+    import hashlib
+    from pathlib import Path
+    return hashlib.sha256(Path(C.__file__).read_bytes()).hexdigest()
 
 
 def analyze(ds: Dataset, as_of: date, run_id: str) -> dict:
+    future = [i["invoice_id"] for i in ds.open_invoices if i["invoice_date"] > as_of]
+    if future:
+        raise DataError(f"open invoices dated after the as-of date {as_of}: {future[:5]}")
     disputed_ids = ds.open_dispute_invoice_ids
     disputes_by_inv = {d["invoice_id"]: d for d in ds.disputes if d["status"].lower() == "open"}
 
@@ -161,6 +173,7 @@ def analyze(ds: Dataset, as_of: date, run_id: str) -> dict:
         "as_of": as_of.isoformat(),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "input_hashes": ds.file_hashes,
+        "policy_hash": policy_hash(),
         "policy": _policy_snapshot(),
         "portfolio": portfolio,
         "worklist": [c["customer_id"] for c in worklist],

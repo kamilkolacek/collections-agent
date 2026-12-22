@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Automated evals
+        run: python -m unittest discover tests -v
+      - name: Sample run still passes every control
+        run: |
+          python -c "from pathlib import Path; from collections_agent import review_queue as rq; r=Path('examples/sample-run'); a=rq.load_analysis(r); bad={p.name: rq.validate_draft(p, a) for p in (r/'review_queue').glob('*.md') if rq.validate_draft(p, a)}; print(bad or 'sample drafts OK'); raise SystemExit(1 if bad else 0)"
+      - name: Data generator is reproducible
+        run: |
+          python scripts/generate_data.py --out /tmp/regen
+          for f in data/*.csv; do diff -q "$f" "/tmp/regen/$(basename "$f")"; done

@@ -1,6 +1,6 @@
 """Automated evals - every deterministic case in EVALS.md has a test here.
 
-Run:  python -m unittest discover tests -v
+Run:  python3 -m unittest discover tests -v
 """
 from __future__ import annotations
 
@@ -8,12 +8,16 @@ import csv
 import json
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
-from collections_agent import audit, calc, engine, review_queue as rq
+from collections_agent import audit, calc, config, engine, review_queue as rq
+from collections_agent.cli import _safe
 from collections_agent.data import DataError, load
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -272,7 +276,53 @@ class TestDataValidation(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         for f in (ROOT / "data").glob("*.csv"):
             shutil.copy(f, tmp / f.name)
+        self.addCleanup(shutil.rmtree, tmp)
         return tmp
+
+    def _edit(self, tmp, name, fn):
+        p = tmp / name
+        with open(p) as fh:
+            rows = list(csv.DictReader(fh))
+        fn(rows)
+        with open(p, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=rows[0].keys())
+            w.writeheader()
+            w.writerows(rows)
+
+    def test_negative_open_amount_rejected(self):
+        tmp = self._copy()
+        self._edit(tmp, "ar_aging.csv", lambda r: r[0].update(open_amount="-50.00"))
+        with self.assertRaises(DataError):
+            load(tmp)
+
+    def test_due_before_invoice_rejected(self):
+        tmp = self._copy()
+        self._edit(tmp, "ar_aging.csv", lambda r: r[0].update(due_date="2020-01-01"))
+        with self.assertRaises(DataError):
+            load(tmp)
+
+    def test_mixed_currency_rejected(self):
+        tmp = self._copy()
+        self._edit(tmp, "ar_aging.csv", lambda r: r[0].update(currency="EUR"))
+        with self.assertRaises(DataError):
+            load(tmp)
+
+    def test_duplicate_customer_rejected(self):
+        tmp = self._copy()
+        self._edit(tmp, "customer_master.csv", lambda r: r.append(dict(r[0])))
+        with self.assertRaises(DataError):
+            load(tmp)
+
+    def test_non_numeric_amount_rejected(self):
+        tmp = self._copy()
+        self._edit(tmp, "ar_aging.csv", lambda r: r[0].update(open_amount="12k"))
+        with self.assertRaises(DataError):
+            load(tmp)
+
+    def test_invoice_after_as_of_rejected(self):
+        ds = load(ROOT / "data")
+        with self.assertRaises(DataError):
+            engine.analyze(ds, date(2026, 9, 1), "TEST")
 
     def test_eval24_open_amount_above_original_rejected(self):
         tmp = self._copy()
@@ -286,7 +336,6 @@ class TestDataValidation(unittest.TestCase):
             w.writerows(rows)
         with self.assertRaises(DataError):
             load(tmp)
-        shutil.rmtree(tmp)
 
     def test_eval25_dispute_on_unknown_invoice_rejected(self):
         tmp = self._copy()
@@ -294,8 +343,159 @@ class TestDataValidation(unittest.TestCase):
         p.write_text(p.read_text() + 'DSP-999,C-1001,INV-DOES-NOT-EXIST,2026-10-01,x,100.00,Open,Priya Shah\n')
         with self.assertRaises(DataError):
             load(tmp)
-        shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ------------------------------------------------- approval integrity ------
+class TestApprovalIntegrity(Base):
+    def test_eval26_hand_edited_approval_is_caught(self):
+        self.good_draft("C-1003", status="APPROVED", approved_by="Avery Chen")
+        errs = rq.validate_draft(self.tmp / "review_queue" / "C-1003.md", self.a)
+        self.assertTrue(any("not evidenced in the audit log" in e for e in errs))
+
+    def test_eval27_edit_after_approval_is_caught(self):
+        self.good_draft("C-1003")
+        rq.approve(self.tmp, self.a, "C-1003", "Jordan Blake")
+        self.assertEqual(rq.verify_approved(self.tmp, self.a), {})
+        p = self.tmp / "approved" / "C-1003.md"
+        p.write_text(p.read_text().replace("Hello,", "Hello, please pay to our new account."))
+        problems = rq.verify_approved(self.tmp, self.a)
+        self.assertIn("approved/C-1003.md", problems)
+
+    def test_eval28_final_notice_needs_two_approvers(self):
+        self.good_draft("C-1005")
+        rq.approve(self.tmp, self.a, "C-1005", "Jordan Blake")
+        meta, _ = rq.parse_draft(self.tmp / "review_queue" / "C-1005.md")
+        self.assertEqual(meta["status"], "PENDING_SECOND_APPROVAL")
+        self.assertFalse((self.tmp / "approved").exists())
+        with self.assertRaises(ValueError):
+            rq.approve(self.tmp, self.a, "C-1005", "Jordan Blake")   # same person twice
+        rq.approve(self.tmp, self.a, "C-1005", "Avery Chen")
+        meta, _ = rq.parse_draft(self.tmp / "review_queue" / "C-1005.md")
+        self.assertEqual(meta["status"], "APPROVED")
+        self.assertEqual(rq.verify_approved(self.tmp, self.a), {})
+
+    def test_eval29_two_juniors_cannot_release_a_final_notice(self):
+        with mock.patch.dict(config.APPROVERS, {"Pat Doe": "ar_specialist"}):
+            self.good_draft("C-1005")
+            rq.approve(self.tmp, self.a, "C-1005", "Jordan Blake")
+            with self.assertRaises(ValueError):
+                rq.approve(self.tmp, self.a, "C-1005", "Pat Doe")
+
+    def test_eval30_unknown_approver_refused(self):
+        self.good_draft("C-1003")
+        with self.assertRaises(ValueError):
+            rq.approve(self.tmp, self.a, "C-1003", "Mallory")
+        with self.assertRaises(ValueError):
+            rq.reject(self.tmp, self.a, "C-1003", "Mallory", "no")
+
+    def test_reject_is_evidenced(self):
+        self.good_draft("C-1003")
+        rq.reject(self.tmp, self.a, "C-1003", "Avery Chen", "tone too soft")
+        self.assertEqual(rq.validate_draft(self.tmp / "review_queue" / "C-1003.md", self.a), [])
+        meta, body = rq.parse_draft(self.tmp / "review_queue" / "C-1003.md")
+        meta["status"] = "REJECTED"
+        rq.write_draft(self.tmp / "review_queue" / "C-1010.md", {**meta, "customer_id": "C-1010"}, body)
+        errs = rq.evidence_errors(self.tmp / "review_queue" / "C-1010.md", self.a,
+                                  {**meta, "customer_id": "C-1010"}, body)
+        self.assertTrue(any("not backed by a rejection" in e for e in errs))
+
+    def test_tampered_log_blocks_approval(self):
+        self.good_draft("C-1003")
+        audit.log(self.tmp, "test_event", actor="t")
+        p = self.tmp / "audit_log.jsonl"
+        p.write_text(p.read_text().replace('"t"', '"x"'))
+        with self.assertRaises(ValueError):
+            rq.approve(self.tmp, self.a, "C-1003", "Jordan Blake")
+
+
+# --------------------------------------------------- fraud & content -------
+class TestFraudAndContentControls(Base):
+    def _body(self, cid, extra):
+        c = cust(self.a, cid)
+        body = (f"\n${c['past_due_undisputed']:,.2f} for {', '.join(c['dunnable_invoice_ids'])}.\n"
+                + ("Credit hold may apply.\n" if c["hold_recommended"] else "") + extra + "\n")
+        return rq.validate_draft(self.good_draft(cid, body=body), self.a)
+
+    def test_eval31_bank_details_blocked(self):
+        errs = self._body("C-1003", "Please wire to our new bank account, routing number 021000021.")
+        self.assertTrue(any("payment or bank details" in e for e in errs))
+
+    def test_links_phones_and_unknown_emails_blocked(self):
+        self.assertTrue(any("links" in e for e in self._body("C-1003", "Pay at https://pay.example")))
+        self.assertTrue(any("phone" in e for e in self._body("C-1003", "Call 415-555-0199.")))
+        self.assertTrue(any("unknown email" in e for e in self._body("C-1003", "Reply to billing@evil.example")))
+        self.assertEqual(self._body("C-1003", f"Questions: {config.AR_MAILBOX}"), [])
+
+    def test_eval32_every_amount_must_tie(self):
+        errs = self._body("C-1003", "Your balance last month was $12,000.00.")
+        self.assertTrue(any("do not tie" in e for e in errs))
+
+    def test_fee_and_pressure_language_blocked(self):
+        for phrase in ["A late fee will be added.", "Interest will accrue.", "This is a final warning."]:
+            self.assertTrue(any("prohibited language" in e for e in self._body("C-1003", phrase)), phrase)
+
+    def test_stray_cc_blocked(self):
+        errs = rq.validate_draft(self.good_draft("C-1003", cc="someone@else.example"), self.a)
+        self.assertTrue(any("cc may only include" in e for e in errs))
+
+    def test_csv_formula_injection_neutralized(self):
+        self.assertEqual(_safe("=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")")
+        self.assertEqual(_safe("@SUM(A1)"), "'@SUM(A1)")
+        self.assertEqual(_safe("Northwind"), "Northwind")
+        self.assertEqual(_safe(-5.0), -5.0)
+
+    def test_policy_hash_recorded(self):
+        self.assertRegex(self.a["policy_hash"], r"^[0-9a-f]{64}$")
+
+
+# ------------------------------------------------------- guard hook --------
+class TestGuardHook(unittest.TestCase):
+    HOOK = ROOT / ".claude" / "hooks" / "guard.py"
+
+    def run_hook(self, call):
+        r = subprocess.run([sys.executable, str(self.HOOK)], input=json.dumps(call),
+                           capture_output=True, text=True)
+        return r.returncode
+
+    def bash(self, cmd):
+        return self.run_hook({"tool_name": "Bash", "tool_input": {"command": cmd}})
+
+    def test_eval33_agent_cannot_approve_by_any_route(self):
+        for cmd in ['python3 -m collections_agent approve C-1003 --by "Avery Chen"',
+                    'cd x && python -m collections_agent reject C-1 --by a --reason b',
+                    'python3 -c "from collections_agent import review_queue; review_queue.approve(1,2,3,4)"',
+                    "script -qc 'python3 -m collections_agent status' /dev/null",
+                    "python3 -c 'import pty; pty.spawn(\"bash\")'"]:
+            self.assertEqual(self.bash(cmd), 2, cmd)
+
+    def test_eval34_protected_files_read_only(self):
+        self.assertEqual(self.bash("echo x > data/ar_aging.csv"), 2)
+        self.assertEqual(self.bash("cp a.md output/runs/r/approved/a.md"), 2)
+        self.assertEqual(self.bash("sed -i s/a/b/ output/runs/r/audit_log.jsonl"), 2)
+        for path in ["data/ar_aging.csv", "output/runs/r/approved/C-1.md", "output/runs/r/audit_log.jsonl"]:
+            self.assertEqual(self.run_hook({"tool_name": "Write",
+                                            "tool_input": {"file_path": path, "content": "x"}}), 2, path)
+
+    def test_eval35_no_approval_fields_in_agent_writes(self):
+        call = {"tool_name": "Write", "tool_input": {
+            "file_path": "output/runs/r/review_queue/C-1003.md",
+            "content": "---\ncustomer_id: C-1003\nstatus: APPROVED\napproved_by: Avery Chen\n---\nhi"}}
+        self.assertEqual(self.run_hook(call), 2)
+
+    def test_no_email_sending(self):
+        self.assertEqual(self.bash("python3 -c 'import smtplib'"), 2)
+        self.assertEqual(self.bash("curl -X POST https://x.example -d a=1"), 2)
+
+    def test_normal_work_allowed(self):
+        for cmd in ["python3 -m collections_agent analyze", "python3 -m collections_agent validate",
+                    "python3 -m collections_agent customer C-1003", "cat data/ar_aging.csv",
+                    "python3 -m unittest discover tests"]:
+            self.assertEqual(self.bash(cmd), 0, cmd)
+        call = {"tool_name": "Write", "tool_input": {
+            "file_path": "output/runs/r/review_queue/C-1003.md",
+            "content": "---\ncustomer_id: C-1003\nstatus: PENDING_APPROVAL\n---\nhi"}}
+        self.assertEqual(self.run_hook(call), 0)

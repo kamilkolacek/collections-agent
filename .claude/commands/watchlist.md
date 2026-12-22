@@ -2,7 +2,7 @@
 description: Customers whose payment behavior is deteriorating, with a risk narrative for each
 ---
 
-1. If no run exists, run `python -m collections_agent analyze`.
+1. If no run exists, run `python3 -m collections_agent analyze`.
 2. From `analysis.json`, take every customer in `watchlist` (trend status `DETERIORATING`).
 3. For each, write a short narrative (3–4 sentences):
    - **Signal:** quote `trend.signal`, plus the baseline vs recent days late, or "stopped paying".

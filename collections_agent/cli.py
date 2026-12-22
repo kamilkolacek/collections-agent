@@ -1,12 +1,13 @@
-"""Command-line entry point:  python -m collections_agent <command>
+"""Command-line entry point:  python3 -m collections_agent <command>
 
   analyze    Run the deterministic analysis, write a new run folder
   customer   Print one customer's full detail (JSON) from a run
   validate   Check every draft in the review queue against the controls
   status     Show the review queue
-  approve    Approve a draft   (human only - interactive terminal required)
-  reject     Reject a draft    (human only - interactive terminal required)
-  verify-log Check the run's audit log hash chain
+  approve    Approve a draft   (named approvers only, interactive terminal)
+  reject     Reject a draft    (named approvers only, interactive terminal)
+  verify-log Check the run's audit log hash chain and print its head hash
+  verify-approved  Re-prove every approved email against the audit log
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ def _resolve_run(out: str, run: str) -> Path:
     if run == "latest":
         ptr = runs / "LATEST"
         if not ptr.exists():
-            sys.exit("No runs yet. Run: python -m collections_agent analyze")
+            sys.exit("No runs yet. Run: python3 -m collections_agent analyze")
         run = ptr.read_text().strip()
     path = runs / run
     if not (path / "analysis.json").exists():
@@ -52,6 +53,14 @@ def _fmt(x: float) -> str:
     return f"${x:,.0f}"
 
 
+def _safe(v):
+    """Neutralize spreadsheet formula injection: a text cell starting with = + - @
+    (or a tab/CR) would run as a formula when the CSV is opened in Excel."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
 # ------------------------------------------------------------- commands -------
 def cmd_analyze(a) -> None:
     data_dir = Path(a.data)
@@ -65,8 +74,12 @@ def cmd_analyze(a) -> None:
     (run_dir / "review_queue").mkdir(parents=True, exist_ok=True)
 
     audit.log(run_dir, "run_started", as_of=as_of.isoformat(), data_dir=str(data_dir),
-              input_hashes=ds.file_hashes)
-    res = engine.analyze(ds, as_of, run_id)
+              input_hashes=ds.file_hashes, policy_hash=engine.policy_hash())
+    try:
+        res = engine.analyze(ds, as_of, run_id)
+    except DataError as e:
+        audit.log(run_dir, "run_failed", error=str(e))
+        sys.exit(f"DATA ERROR: {e}")
     (run_dir / "analysis.json").write_text(json.dumps(res, indent=2, default=str))
 
     # flat CSVs for people who live in Excel
@@ -78,16 +91,17 @@ def cmd_analyze(a) -> None:
                     "account_owner"])
         for cid in res["worklist"]:
             c = by_id[cid]
-            w.writerow([c["priority_rank"], cid, c["customer_name"], c["segment"], c["tier"],
-                        c["past_due_undisputed"], c["max_days_past_due_undisputed"],
-                        c["risk"]["score"], c["risk"]["band"], c["trend"]["status"],
-                        c["hold_recommended"], c["account_owner"]])
+            w.writerow([_safe(v) for v in [
+                c["priority_rank"], cid, c["customer_name"], c["segment"], c["tier"],
+                c["past_due_undisputed"], c["max_days_past_due_undisputed"],
+                c["risk"]["score"], c["risk"]["band"], c["trend"]["status"],
+                c["hold_recommended"], c["account_owner"]]])
     with open(run_dir / "dispute_queue.csv", "w", newline="") as f:
         rows = res["dispute_queue"]
         if rows:
             w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             w.writeheader()
-            w.writerows(rows)
+            w.writerows({k: _safe(v) for k, v in r.items()} for r in rows)
 
     (_runs_dir(a.out) / "LATEST").write_text(run_id)
     p = res["portfolio"]
@@ -140,8 +154,8 @@ def cmd_status(a) -> None:
         return
     for p in drafts:
         meta, _ = rq.parse_draft(p)
-        who = meta.get("approved_by") or meta.get("rejected_by") or ""
-        print(f"  {p.stem:<8} {meta.get('tier', ''):<11} {meta.get('status', ''):<17} "
+        who = meta.get("approved_by") or meta.get("rejected_by") or meta.get("first_approved_by") or ""
+        print(f"  {p.stem:<8} {meta.get('tier', ''):<11} {meta.get('status', ''):<24} "
               f"${float(meta.get('amount_requested', 0)):>12,.2f}  {who}")
 
 
@@ -163,7 +177,12 @@ def cmd_approve(a) -> None:
         path = rq.approve(run_dir, analysis, a.customer_id, a.by)
     except (ValueError, FileNotFoundError) as e:
         sys.exit(str(e))
-    print(f"Approved. Copy saved to {run_dir / 'approved' / path.name} - send it from your mail client.")
+    meta, _ = rq.parse_draft(path)
+    if meta["status"] == "PENDING_SECOND_APPROVAL":
+        print("First approval recorded. This email needs a second, different approver "
+              "(at least one AR manager or controller) before it is released.")
+    else:
+        print(f"Approved. Copy saved to {run_dir / 'approved' / path.name} - send it from your mail client.")
 
 
 def cmd_reject(a) -> None:
@@ -177,9 +196,25 @@ def cmd_reject(a) -> None:
 
 
 def cmd_verify_log(a) -> None:
-    ok, msg = audit.verify(_resolve_run(a.out, a.run))
+    run_dir = _resolve_run(a.out, a.run)
+    ok, msg = audit.verify(run_dir)
     print(("OK: " if ok else "TAMPERED: ") + msg)
+    if ok:
+        print(f"Head hash: {audit.head_hash(run_dir)}  (record this outside the repo)")
     sys.exit(0 if ok else 1)
+
+
+def cmd_verify_approved(a) -> None:
+    run_dir = _resolve_run(a.out, a.run)
+    problems = rq.verify_approved(run_dir, rq.load_analysis(run_dir))
+    if not problems:
+        print("OK: every approved email matches an approval in the audit log")
+        sys.exit(0)
+    for f, errs in problems.items():
+        print(f"  FAIL {f}")
+        for e in errs:
+            print(f"     - {e}")
+    sys.exit(1)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -198,14 +233,15 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--run", default="latest")
     s.set_defaults(fn=cmd_customer)
 
-    for name, fn in [("validate", cmd_validate), ("status", cmd_status), ("verify-log", cmd_verify_log)]:
+    for name, fn in [("validate", cmd_validate), ("status", cmd_status), ("verify-log", cmd_verify_log),
+                     ("verify-approved", cmd_verify_approved)]:
         s = sub.add_parser(name)
         s.add_argument("--run", default="latest")
         s.set_defaults(fn=fn)
 
     s = sub.add_parser("approve")
     s.add_argument("customer_id")
-    s.add_argument("--by", required=True, help="your name (recorded in the audit log)")
+    s.add_argument("--by", required=True, help="your name, as listed in config.APPROVERS")
     s.add_argument("--run", default="latest")
     s.set_defaults(fn=cmd_approve)
 

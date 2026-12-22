@@ -49,6 +49,13 @@ def _read(path: Path) -> list[dict]:
     return rows
 
 
+def _num(row: dict, col: str, file: str, key: str) -> float:
+    try:
+        return float(row[col])
+    except (TypeError, ValueError):
+        raise DataError(f"{file}: {key} has a non-numeric {col} ({row[col]!r})") from None
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -58,16 +65,27 @@ def load(data_dir: str | Path) -> Dataset:
     cust_rows = _read(d / "customer_master.csv")
     customers = {}
     for r in cust_rows:
-        r["credit_limit"] = float(r["credit_limit"])
+        if r["customer_id"] in customers:
+            raise DataError(f"customer_master.csv: duplicate customer_id {r['customer_id']}")
+        r["credit_limit"] = _num(r, "credit_limit", "customer_master.csv", r["customer_id"])
         r["payment_terms_days"] = int(r["payment_terms_days"])
+        if r["credit_limit"] < 0 or r["payment_terms_days"] < 0:
+            raise DataError(f"customer_master.csv: {r['customer_id']} has a negative limit or terms")
+        if "@" not in r["ar_contact_email"] or "@" not in r["account_owner_email"]:
+            raise DataError(f"customer_master.csv: {r['customer_id']} has an invalid email address")
         customers[r["customer_id"]] = r
 
     open_inv = _read(d / "ar_aging.csv")
     for r in open_inv:
         r["invoice_date"] = date.fromisoformat(r["invoice_date"])
         r["due_date"] = date.fromisoformat(r["due_date"])
-        r["original_amount"] = float(r["original_amount"])
-        r["open_amount"] = float(r["open_amount"])
+        r["original_amount"] = _num(r, "original_amount", "ar_aging.csv", r["invoice_id"])
+        r["open_amount"] = _num(r, "open_amount", "ar_aging.csv", r["invoice_id"])
+        if r["open_amount"] <= 0 or r["original_amount"] <= 0:
+            raise DataError(f"ar_aging.csv: {r['invoice_id']} has a zero or negative amount "
+                            "(credits and unapplied cash belong in cash application, not collections)")
+        if r["due_date"] < r["invoice_date"]:
+            raise DataError(f"ar_aging.csv: {r['invoice_id']} is due before it was issued")
         if r["customer_id"] not in customers:
             raise DataError(f"ar_aging.csv: {r['invoice_id']} has unknown customer {r['customer_id']}")
         if r["open_amount"] > r["original_amount"] + 0.005:
@@ -77,13 +95,19 @@ def load(data_dir: str | Path) -> Dataset:
     for r in hist:
         for k in ("invoice_date", "due_date", "paid_date"):
             r[k] = date.fromisoformat(r[k])
-        r["invoice_amount"] = float(r["invoice_amount"])
-        r["paid_amount"] = float(r["paid_amount"])
+        r["invoice_amount"] = _num(r, "invoice_amount", "payment_history.csv", r["invoice_id"])
+        r["paid_amount"] = _num(r, "paid_amount", "payment_history.csv", r["invoice_id"])
+        if r["paid_date"] < r["invoice_date"]:
+            raise DataError(f"payment_history.csv: {r['invoice_id']} was paid before it was issued")
+        if r["customer_id"] not in customers:
+            raise DataError(f"payment_history.csv: {r['invoice_id']} has unknown customer {r['customer_id']}")
 
     disputes = _read(d / "disputes.csv")
     open_ids = {r["invoice_id"] for r in open_inv}
     for r in disputes:
-        r["disputed_amount"] = float(r["disputed_amount"])
+        r["disputed_amount"] = _num(r, "disputed_amount", "disputes.csv", r["dispute_id"])
+        if r["disputed_amount"] <= 0:
+            raise DataError(f"disputes.csv: {r['dispute_id']} has a zero or negative amount")
         if r["status"].lower() == "open" and r["invoice_id"] not in open_ids:
             raise DataError(f"disputes.csv: {r['dispute_id']} references {r['invoice_id']}, "
                             "which is not on the open AR aging")
@@ -91,6 +115,11 @@ def load(data_dir: str | Path) -> Dataset:
     ids = [r["invoice_id"] for r in open_inv]
     if len(ids) != len(set(ids)):
         raise DataError("ar_aging.csv contains duplicate invoice_ids")
+
+    currencies = {r.get("currency", "USD") or "USD" for r in open_inv} | \
+                 {r.get("currency", "USD") or "USD" for r in cust_rows}
+    if len(currencies) > 1:
+        raise DataError(f"mixed currencies {sorted(currencies)}: convert to one currency before running")
 
     hashes = {name: _sha256(d / name) for name in REQUIRED}
     return Dataset(customers, open_inv, hist, disputes, hashes)

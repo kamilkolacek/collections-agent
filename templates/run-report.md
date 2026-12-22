@@ -37,6 +37,9 @@ Anywhere the deterministic output looks wrong or incomplete (for example, a dete
 customer still in the friendly tier). Recommend, don't override.
 
 ## 7. Review queue and controls
-- Drafts written: N · passed validation: N · failed: N
-- Audit log: `python -m collections_agent verify-log` result
-- To approve: `python -m collections_agent approve <ID> --by "Your Name"`
+- Drafts written: N · passed all 12 controls: N · failed: N
+- Approvals needed: N single-approver drafts · N two-approver drafts (final notices and holds)
+- Policy fingerprint (`policy_hash` in analysis.json): first 16 characters
+- Audit log: `verify-log` result and **head hash** (full value, so the log can be checked later)
+- To approve (a person in `config.APPROVERS`, in their own terminal):
+  `python3 -m collections_agent approve <ID> --by "<approver>"`

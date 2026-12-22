@@ -1,7 +1,11 @@
 """Append-only, hash-chained audit log (one JSONL file per run).
 
 Each entry stores the SHA-256 of the previous entry, so any edit or deletion
-of an earlier line breaks the chain and `verify()` reports it."""
+of an earlier line breaks the chain and `verify()` reports it.
+
+Limitation: someone with write access could rebuild the entire chain. That is
+why the head hash is printed in the run report and by `verify-log`: once it is
+recorded somewhere else, a rebuilt log no longer matches it."""
 from __future__ import annotations
 
 import getpass
@@ -43,11 +47,27 @@ def verify(run_dir: Path) -> tuple[bool, str]:
     path = Path(run_dir) / "audit_log.jsonl"
     if not path.exists():
         return False, "no audit log"
-    prev = GENESIS
+    prev, n = GENESIS, 0
     for n, line in enumerate(path.read_text().splitlines(), 1):
-        e = json.loads(line)
-        stored = e.pop("entry_hash")
-        if e["prev_hash"] != prev or _hash(e) != stored:
+        try:
+            e = json.loads(line)
+            stored = e.pop("entry_hash")
+        except (ValueError, KeyError):
+            return False, f"unreadable entry at line {n}"
+        if e.get("prev_hash") != prev or _hash(e) != stored:
             return False, f"chain broken at line {n}"
         prev = stored
-    return True, f"{n} entries, chain intact"
+    return True, f"{n} entries, chain intact, head {prev[:16]}"
+
+
+def events(run_dir: Path) -> list[dict]:
+    path = Path(run_dir) / "audit_log.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+
+
+def head_hash(run_dir: Path) -> str:
+    """Hash of the newest entry. Record it outside the repo (run report, ticket,
+    email) so that rebuilding the whole log from scratch is detectable."""
+    return _last_hash(Path(run_dir) / "audit_log.jsonl")

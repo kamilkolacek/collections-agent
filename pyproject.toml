@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "collections-agent"
+version = "0.2.0"
+description = "Claude Code agent for AR collections: risk-ranked worklist, human-approved email drafts, DSO and cash-at-risk"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []  # standard library only
+
+[project.scripts]
+collections-agent = "collections_agent.cli:main"
+
+[tool.setuptools]
+packages = ["collections_agent"]

@@ -1,14 +1,21 @@
 {
-  "run_id": "2026-10-31_122013",
+  "run_id": "2026-10-31_085836",
   "as_of": "2026-10-31",
-  "generated_at": "2026-11-17T20:20:13+00:00",
+  "generated_at": "2026-12-22T16:58:36+00:00",
   "input_hashes": {
     "customer_master.csv": "e778b807c176314d1f98072e9ac7733478b9cc2275064d9cf326d66a9c1afe6c",
     "ar_aging.csv": "e83a5be2843e5953f2851111a72b648c4f0bf51dc581a72223ab22e447ad5148",
     "payment_history.csv": "7ee9b612fdf44694de56e82e765a6947a61472021f1775953b2112933496aa90",
     "disputes.csv": "c3965b3ea333c6b910dd1dede13eae9bb971ed2fea95a186d0e14a85dee7773f"
   },
+  "policy_hash": "19f988f6ef0c0d05a28daa987790703b3dac396f69d133fc8381ad6b8d7a37e6",
   "policy": {
+    "APPROVERS": {
+      "Jordan Blake": "ar_specialist",
+      "Avery Chen": "ar_manager",
+      "Sam Rivera": "controller"
+    },
+    "AR_MAILBOX": "ar@luminastreaming.example",
     "BUCKETS": [
       [
         "current",
@@ -43,6 +50,37 @@
     "HOLD_MIN_DAYS_PAST_DUE": 61,
     "HOLD_UTILIZATION": 1.0,
     "IMPROVING_DELTA_DAYS": -10,
+    "PAYMENT_DETAIL_PATTERNS": [
+      "\\brouting (number|no\\.?)\\b",
+      "\\baccount (number|no\\.?)\\b",
+      "\\biban\\b",
+      "\\bswift\\b",
+      "\\bbic\\b",
+      "\\bsort code\\b",
+      "\\bwire (to|transfer|instructions)\\b",
+      "\\bach\\b",
+      "\\bbank (details|account|information|instructions)\\b",
+      "\\bnew bank\\b",
+      "\\bupdated? (bank|payment|remittance) (details|instructions|information)\\b",
+      "\\bremit(tance)? (to|address)\\b",
+      "\\bbeneficiary\\b"
+    ],
+    "PROHIBITED_PHRASES": [
+      "legal action",
+      "lawsuit",
+      "attorney",
+      "collection agency",
+      "collections agency",
+      "credit bureau",
+      "litigation",
+      "sue ",
+      "late fee",
+      "late charge",
+      "interest charge",
+      "interest will",
+      "penalty",
+      "final warning"
+    ],
     "RESERVE_RATES": {
       "current": 0.0,
       "1-30": 0.02,
@@ -72,6 +110,10 @@
       "chronic_lateness": 10,
       "open_dispute": 5
     },
+    "SENIOR_ROLES": [
+      "ar_manager",
+      "controller"
+    ],
     "TIERS": [
       [
         "friendly",
@@ -100,7 +142,10 @@
     ],
     "TREND_LOOKBACK_DAYS": 365,
     "TREND_MIN_BASELINE_PAYMENTS": 3,
-    "TREND_RECENT_WINDOW_DAYS": 90
+    "TREND_RECENT_WINDOW_DAYS": 90,
+    "TWO_PERSON_TIERS": [
+      "final"
+    ]
   },
   "portfolio": {
     "total_ar": 2939942.04,

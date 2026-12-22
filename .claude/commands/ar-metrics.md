@@ -2,7 +2,7 @@
 description: DSO, Best Possible DSO, ADD, cash-at-risk, expected loss and the 6-month DSO trend
 ---
 
-1. If no run exists, run `python -m collections_agent analyze`.
+1. If no run exists, run `python3 -m collections_agent analyze`.
 2. From `analysis.json` → `portfolio`, present:
    - Total AR, current, past due, % past due, aging by bucket
    - **DSO** (AR ÷ last-90-day sales × 90), **Best Possible DSO** (current AR only) and
