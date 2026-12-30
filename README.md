@@ -13,6 +13,10 @@ Part of an order-to-cash (O2C) agent series. All data is synthetic, for the fict
 
 ![How the collections agent works](docs/process.png)
 
+## Watch it run
+
+[**Collections Agent Step-by-Step Video**](media/Collections%20Agent%20Step-by-Step%20Video.mp4) (narrated, 2 min 12 s): the agent loads the sample data, ages the receivables, finds the customers paying later, ranks the worklist, routes disputes, drafts and checks 13 emails, and hands them to the approvers. The screens are mock-ups of the repo's own sample data, every figure comes from a run of the code, and nothing is sent. The voice is Kokoro (Apache 2.0).
+
 ---
 
 ## What it does
@@ -309,6 +313,7 @@ templates/                   email tone guide, run report template
 data/                        synthetic inputs
 docs/process.png             the one-page process diagram
 examples/sample-run/         a complete example run (analysis, drafts, report, audit log)
+media/                       narrated step-by-step video of a run
 tests/test_evals.py          automated evals
 .github/workflows/tests.yml  CI: evals on Python 3.10–3.13
 ```
